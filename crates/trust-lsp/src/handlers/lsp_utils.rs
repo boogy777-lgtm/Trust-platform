@@ -13,6 +13,112 @@ use trust_ide::rename::RenameResult;
 
 use crate::state::{uri_to_path, ServerState};
 
+#[derive(Clone, Copy, Default)]
+struct IndexedOffset {
+    byte: u32,
+    scalar: u32,
+}
+
+pub(crate) struct PositionIndex<'source> {
+    content: &'source str,
+    lines: Vec<IndexedOffset>,
+    non_ascii: Vec<IndexedOffset>,
+    scalar_len: u32,
+}
+
+impl<'source> PositionIndex<'source> {
+    pub(crate) fn new(content: &'source str) -> Self {
+        let mut index = Self {
+            content,
+            lines: vec![IndexedOffset::default()],
+            non_ascii: Vec::new(),
+            scalar_len: 0,
+        };
+        for (byte, ch) in content.char_indices() {
+            if !ch.is_ascii() {
+                index.non_ascii.push(IndexedOffset {
+                    byte: byte as u32,
+                    scalar: index.scalar_len,
+                });
+            }
+            index.scalar_len += 1;
+            if ch == '\n' {
+                index.lines.push(IndexedOffset {
+                    byte: (byte + 1) as u32,
+                    scalar: index.scalar_len,
+                });
+            }
+        }
+        index
+    }
+
+    pub(crate) fn offset_to_position(&self, offset: u32) -> Position {
+        let offset = offset.min(self.content.len() as u32);
+        let line = self.lines.partition_point(|entry| entry.byte <= offset) - 1;
+        let non_ascii = self.non_ascii.partition_point(|entry| entry.byte < offset);
+        let scalar = if non_ascii == 0 {
+            offset
+        } else {
+            let entry = self.non_ascii[non_ascii - 1];
+            entry.scalar + 1 + offset.saturating_sub(self.char_end(entry))
+        };
+        Position::new(line as u32, scalar - self.lines[line].scalar)
+    }
+
+    pub(crate) fn position_to_offset(&self, position: Position) -> Option<u32> {
+        let line = position.line as usize;
+        let start = self.lines.get(line)?;
+        let end = self
+            .lines
+            .get(line + 1)
+            .map_or(self.scalar_len, |entry| entry.scalar - 1);
+        let scalar = start.scalar + position.character.min(end - start.scalar);
+        let non_ascii = self
+            .non_ascii
+            .partition_point(|entry| entry.scalar < scalar);
+        Some(if non_ascii == 0 {
+            scalar
+        } else {
+            let entry = self.non_ascii[non_ascii - 1];
+            self.char_end(entry) + (scalar - entry.scalar - 1)
+        })
+    }
+
+    pub(crate) fn line(&self, line: u32) -> Option<&'source str> {
+        let line = line as usize;
+        let start = self.lines.get(line)?.byte as usize;
+        if start == self.content.len() {
+            return None;
+        }
+        let end = if let Some(next) = self.lines.get(line + 1) {
+            let end = next.byte as usize - 1;
+            if end > start && self.content.as_bytes()[end - 1] == b'\r' {
+                end - 1
+            } else {
+                end
+            }
+        } else {
+            self.content.len()
+        };
+        Some(&self.content[start..end])
+    }
+
+    pub(crate) fn range_text(&self, range: Range) -> Option<&'source str> {
+        let start = self.position_to_offset(range.start)? as usize;
+        let end = self.position_to_offset(range.end)? as usize;
+        (start < end).then(|| &self.content[start..end])
+    }
+
+    fn char_end(&self, entry: IndexedOffset) -> u32 {
+        entry.byte
+            + self.content[entry.byte as usize..]
+                .chars()
+                .next()
+                .expect("indexed character")
+                .len_utf8() as u32
+    }
+}
+
 pub(crate) fn offset_to_position(content: &str, offset: u32) -> Position {
     let (line, col) = offset_to_line_col(content, offset);
     Position {
@@ -341,3 +447,7 @@ pub(crate) fn symbol_container_name(symbols: &SymbolTable, symbol: &Symbol) -> O
         .and_then(|parent_id| symbols.get(parent_id))
         .map(|parent| parent.name.to_string())
 }
+
+#[cfg(test)]
+#[path = "lsp_utils/position_index_tests.rs"]
+mod position_index_tests;
