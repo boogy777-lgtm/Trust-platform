@@ -25,7 +25,7 @@ use crate::external_diagnostics::collect_external_diagnostics;
 use crate::library_graph::library_dependency_issues;
 use crate::state::{path_to_uri, uri_to_path, ServerState};
 
-use super::lsp_utils::{offset_to_position, position_to_offset};
+use super::lsp_utils::{offset_to_position, PositionIndex};
 
 pub(crate) async fn publish_diagnostics(
     client: &Client,
@@ -222,7 +222,13 @@ pub(crate) fn collect_diagnostics_with_ticket(
         let mut diagnostics = diagnostics;
         apply_diagnostic_filters(state, uri, &mut diagnostics);
         apply_diagnostic_overrides(state, uri, &mut diagnostics);
-        attach_explainers(state, uri, content, None, &mut diagnostics);
+        attach_explainers(
+            state,
+            uri,
+            &PositionIndex::new(content),
+            None,
+            &mut diagnostics,
+        );
         return diagnostics;
     }
 
@@ -230,19 +236,26 @@ pub(crate) fn collect_diagnostics_with_ticket(
         let mut diagnostics = collect_hmi_toml_diagnostics(state, uri, content);
         apply_diagnostic_filters(state, uri, &mut diagnostics);
         apply_diagnostic_overrides(state, uri, &mut diagnostics);
-        attach_explainers(state, uri, content, None, &mut diagnostics);
+        attach_explainers(
+            state,
+            uri,
+            &PositionIndex::new(content),
+            None,
+            &mut diagnostics,
+        );
         return diagnostics;
     }
 
     let parsed = parse(content);
+    let positions = PositionIndex::new(content);
 
     let mut diagnostics: Vec<Diagnostic> = parsed
         .errors()
         .iter()
         .map(|err| {
             let range = Range {
-                start: offset_to_position(content, err.range.start().into()),
-                end: offset_to_position(content, err.range.end().into()),
+                start: positions.offset_to_position(err.range.start().into()),
+                end: positions.offset_to_position(err.range.end().into()),
             };
             let code = if err.message.starts_with("expected ") {
                 "E002"
@@ -275,8 +288,8 @@ pub(crate) fn collect_diagnostics_with_ticket(
 
     for diag in semantic {
         let range = Range {
-            start: offset_to_position(content, diag.range.start().into()),
-            end: offset_to_position(content, diag.range.end().into()),
+            start: positions.offset_to_position(diag.range.start().into()),
+            end: positions.offset_to_position(diag.range.end().into()),
         };
         let severity = match diag.severity {
             HirSeverity::Error => DiagnosticSeverity::ERROR,
@@ -294,8 +307,8 @@ pub(crate) fn collect_diagnostics_with_ticket(
                         location: Location {
                             uri: uri.clone(),
                             range: Range {
-                                start: offset_to_position(content, rel.range.start().into()),
-                                end: offset_to_position(content, rel.range.end().into()),
+                                start: positions.offset_to_position(rel.range.start().into()),
+                                end: positions.offset_to_position(rel.range.end().into()),
                             },
                         },
                         message: rel.message,
@@ -325,7 +338,7 @@ pub(crate) fn collect_diagnostics_with_ticket(
     attach_explainers(
         state,
         uri,
-        content,
+        &positions,
         Some(&learner_context),
         &mut diagnostics,
     );

@@ -99,7 +99,7 @@ fn is_value_suggestion_kind(kind: &SymbolKind) -> bool {
 fn attach_explainers(
     state: &ServerState,
     uri: &Url,
-    content: &str,
+    positions: &PositionIndex<'_>,
     learner_context: Option<&LearnerContext>,
     diagnostics: &mut [Diagnostic],
 ) {
@@ -141,7 +141,7 @@ fn attach_explainers(
             }
         }
 
-        hints.extend(syntax_habit_hints(&code, diagnostic, content));
+        hints.extend(syntax_habit_hints(&code, diagnostic, positions));
 
         if let Some(hint) = conversion_guidance_hint(&code, &diagnostic.message) {
             hints.push(hint);
@@ -370,16 +370,17 @@ fn levenshtein_distance(a: &str, b: &str) -> usize {
     prev[b_chars.len()]
 }
 
-fn syntax_habit_hints(code: &str, diagnostic: &Diagnostic, content: &str) -> Vec<String> {
+fn syntax_habit_hints(
+    code: &str,
+    diagnostic: &Diagnostic,
+    positions: &PositionIndex<'_>,
+) -> Vec<String> {
     if !matches!(code, "E001" | "E002" | "E003") {
         return Vec::new();
     }
     let mut hints = Vec::new();
-    let snippet = diagnostic_snippet(content, diagnostic).unwrap_or_default();
-    let line = content
-        .lines()
-        .nth(diagnostic.range.start.line as usize)
-        .unwrap_or_default();
+    let snippet = positions.range_text(diagnostic.range).unwrap_or_default();
+    let line = positions.line(diagnostic.range.start.line).unwrap_or_default();
     let combined = format!("{line} {snippet}");
     let message = diagnostic.message.to_ascii_lowercase();
 
@@ -403,19 +404,6 @@ fn syntax_habit_hints(code: &str, diagnostic: &Diagnostic, content: &str) -> Vec
     }
 
     hints
-}
-
-fn diagnostic_snippet(content: &str, diagnostic: &Diagnostic) -> Option<String> {
-    let start = position_to_offset(content, diagnostic.range.start)? as usize;
-    let end = position_to_offset(content, diagnostic.range.end)? as usize;
-    if start >= content.len() {
-        return None;
-    }
-    let end = end.min(content.len());
-    if start >= end {
-        return None;
-    }
-    Some(content[start..end].to_string())
 }
 
 fn contains_plain_equal(text: &str) -> bool {

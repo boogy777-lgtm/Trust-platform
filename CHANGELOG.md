@@ -74,6 +74,9 @@ Target release: `v0.24.15`
 
 ### Fixed
 
+- LSP diagnostic collection now reuses a borrowed source-position index for ranges,
+  related locations and syntax hints, avoiding repeated source-prefix scans when
+  a document produces many diagnostics while preserving existing positions and messages.
 - Runtime I/O drivers now fail closed for the covered safety paths: MQTT
   disconnected/stale reads and publish/connect failures return structured
   runtime errors, EtherCAT discovery and image-size mismatches fault under every
