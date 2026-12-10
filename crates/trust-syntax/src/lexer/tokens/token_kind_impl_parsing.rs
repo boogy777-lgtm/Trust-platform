@@ -81,7 +81,6 @@ impl TokenKind {
                 | Self::KwExit
                 | Self::KwContinue
                 | Self::KwJmp
-                | Self::KwAction
                 | Self::Semicolon // Empty statement
         )
     }
